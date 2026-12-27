@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0c0f13">
+  <title>HSV 调色</title>
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../css/common.css">
+  <link rel="stylesheet" href="../css/hsv.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <h1>HSV 调色</h1>
+      <a class="home-link" href="../index.html">← 首页</a>
+    </header>
+
+    <section class="card control-bar" aria-label="导入与导出">
+      <div class="file-zone">
+        <label class="btn btn--primary">
+          导入图片
+          <input type="file" id="imageUploader" multiple accept="image/jpeg,image/png,image/webp,image/bmp,image/jpg">
+        </label>
+        <span class="stats" id="imageCountDisplay">未导入任何图片</span>
+      </div>
+      <button class="btn" id="exportAllBtn" type="button">导出所有图片</button>
+    </section>
+
+    <section class="card hsv-panel" aria-label="HSV 调整">
+      <div class="slider-group">
+        <label for="hueSlider">色相 (Hue) <span class="slider-value"><span id="hueVal">0</span>°</span></label>
+        <input type="range" id="hueSlider" min="-180" max="180" value="0" step="1">
+      </div>
+      <div class="slider-group">
+        <label for="satSlider">饱和度 (Saturation) <span class="slider-value"><span id="satVal">0</span>%</span></label>
+        <input type="range" id="satSlider" min="-100" max="100" value="0" step="1">
+      </div>
+      <div class="slider-group">
+        <label for="valSlider">明度 (Value) <span class="slider-value"><span id="valVal">0</span>%</span></label>
+        <input type="range" id="valSlider" min="-100" max="100" value="0" step="1">
+      </div>
+    </section>
+
+    <div id="galleryContainer" class="gallery">
+      <div class="no-images">暂无图片，请导入图片文件</div>
+    </div>
+  </main>
+
+<script>
+    (function(){
+        // ---------- 核心状态 ----------
+        let originalImages = [];     // 存储原始ImageBitmap / HTMLImageElement，同时保存原始像素数据源
+        let currentProcessedBlobs = new Map(); // 存储每个文件id对应的当前调整后的blob URL (用于导出)
+        let imageItems = [];          // 存储每个图片元数据: { id, file, originalBitmap, width, height, name, mimeType, elementCache? 不需要直接存canvas但我们需要渲染 }
+        let nextId = 0;
+        
+        // HSV 当前值
+        let hueShift = 0;      // -180..180
+        let satShift = 0;      // -100..100
+        let valShift = 0;      // -100..100
+
+        // DOM 元素
+        const uploader = document.getElementById('imageUploader');
+        const galleryContainer = document.getElementById('galleryContainer');
+        const hueSlider = document.getElementById('hueSlider');
+        const satSlider = document.getElementById('satSlider');
+        const valSlider = document.getElementById('valSlider');
+        const hueVal = document.getElementById('hueVal');
+        const satVal = document.getElementById('satVal');
+        const valVal = document.getElementById('valVal');
+        const exportBtn = document.getElementById('exportAllBtn');
+        const imageCountDisplay = document.getElementById('imageCountDisplay');
+
+        // 辅助函数: 更新界面统计
+        function updateStatsUI() {
+            const len = imageItems.length;
+            imageCountDisplay.innerText = len === 0 ? '未导入任何图片' : `已导入 ${len} 张图片`;
+            if(len === 0) {
+                galleryContainer.innerHTML = '<div class="no-images">暂无图片，请导入图片文件</div>';
+            }
+        }
+
+        // HSV 转换核心: 给定 RGB (r,g,b 0-255 范围) 和偏移参数，返回调整后的RGB
+        // 算法: RGB -> HSV, 偏移后再转回 RGB, 饱和度与明度做百分比偏移，色相角度偏移
+        function adjustHSV(r, g, b, hueOffset, satOffsetPercent, valOffsetPercent) {
+            // 归一化 0-1
+            let rf = r / 255, gf = g / 255, bf = b / 255;
+            let max = Math.max(rf, gf, bf), min = Math.min(rf, gf, bf);
+            let h, s, v = max;
+            let delta = max - min;
+            s = max === 0 ? 0 : delta / max;
+            
+            if (delta === 0) {
+                h = 0;
+            } else {
+                if (max === rf) {
+                    h = (gf - bf) / delta + (gf < bf ? 6 : 0);
+                } else if (max === gf) {
+                    h = (bf - rf) / delta + 2;
+                } else {
+                    h = (rf - gf) / delta + 4;
+                }
+                h *= 60;
+            }
+            
+            // 应用偏移: hue偏移 (角度)
+            let newHue = h + hueOffset;
+            newHue = ((newHue % 360) + 360) % 360;
+            
+            // 饱和度偏移: -100..100 -> 乘数因子 (例如 -100% 饱和度变成0， +100% 饱和度变成原s的2倍但cap到1)
+            let satFactor = 1 + (satOffsetPercent / 100);
+            let newS = s * satFactor;
+            newS = Math.min(1, Math.max(0, newS));
+            
+            // 明度偏移: -100..100 -> 因子
+            let valFactor = 1 + (valOffsetPercent / 100);
+            let newV = v * valFactor;
+            newV = Math.min(1, Math.max(0, newV));
+            
+            // HSV 转 RGB
+            let huePrime = newHue / 60;
+            let chroma = newV * newS;
+            let x = chroma * (1 - Math.abs((huePrime % 2) - 1));
+            let m = newV - chroma;
+            let r1, g1, b1;
+            if (huePrime >= 0 && huePrime < 1) { r1 = chroma; g1 = x; b1 = 0; }
+            else if (huePrime >= 1 && huePrime < 2) { r1 = x; g1 = chroma; b1 = 0; }
+            else if (huePrime >= 2 && huePrime < 3) { r1 = 0; g1 = chroma; b1 = x; }
+            else if (huePrime >= 3 && huePrime < 4) { r1 = 0; g1 = x; b1 = chroma; }
+            else if (huePrime >= 4 && huePrime < 5) { r1 = x; g1 = 0; b1 = chroma; }
+            else { r1 = chroma; g1 = 0; b1 = x; }
+            
+            let R = Math.round((r1 + m) * 255);
+            let G = Math.round((g1 + m) * 255);
+            let B = Math.round((b1 + m) * 255);
+            return { r: Math.min(255, Math.max(0, R)), g: Math.min(255, Math.max(0, G)), b: Math.min(255, Math.max(0, B)) };
+        }
+
+        // 对一张图片Bitmap进行完整处理，返回新的ImageBitmap (用于显示，且同时生成可导出blob)
+        // 输入: imageBitmap, 宽高, 以及HSV参数, 输出: ImageBitmap 和 blob (用于保存)
+        async function processImageWithHSV(bitmap, width, height, hue, sat, val, mimeType = 'image/png') {
+            // 创建离屏Canvas
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(bitmap, 0, 0);
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+            // 遍历像素
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i];
+                const g = data[i+1];
+                const b = data[i+2];
+                const { r: nr, g: ng, b: nb } = adjustHSV(r, g, b, hue, sat, val);
+                data[i] = nr;
+                data[i+1] = ng;
+                data[i+2] = nb;
+                // alpha不变
+            }
+            ctx.putImageData(imageData, 0, 0);
+            // 生成 Blob
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, mimeType, 0.92));
+            // 生成 ImageBitmap 用于后续显示或者复用
+            const processedBitmap = await createImageBitmap(canvas);
+            return { bitmap: processedBitmap, blob, canvas };
+        }
+
+        // 重新渲染所有图片 (基于当前HSV参数)
+        async function refreshAllPreviews() {
+            if (imageItems.length === 0) {
+                updateStatsUI();
+                return;
+            }
+            // 显示加载提示？不需要装饰，但为了用户体验保留基础文字? 但按需求不添加额外效果，仅更新内容
+            // 清空容器并逐个渲染卡片
+            galleryContainer.innerHTML = '';
+            // 遍历所有图片，生成新的预览和存储blob
+            for (let idx = 0; idx < imageItems.length; idx++) {
+                const item = imageItems[idx];
+                // 使用原始bitmap进行处理
+                const originalBitmap = item.originalBitmap;
+                try {
+                    const { bitmap, blob } = await processImageWithHSV(
+                        originalBitmap, item.width, item.height,
+                        hueShift, satShift, valShift,
+                        item.mimeType || 'image/png'
+                    );
+                    // 存储当前blob到map中，用于导出
+                    if (item.currentBlobUrl) {
+                        URL.revokeObjectURL(item.currentBlobUrl);
+                    }
+                    const blobUrl = URL.createObjectURL(blob);
+                    item.currentBlobUrl = blobUrl;
+                    item.previewBitmap = bitmap; // 新生成的bitmap保留(如需后续)
+                    
+                    // 创建卡片展示
+                    const card = document.createElement('div');
+                    card.className = 'card image-card';
+                    const canvasElem = document.createElement('canvas');
+                    canvasElem.width = item.width;
+                    canvasElem.height = item.height;
+                    canvasElem.style.width = '100%';
+                    canvasElem.style.height = 'auto';
+                    const ctx = canvasElem.getContext('2d');
+                    ctx.drawImage(bitmap, 0, 0, canvasElem.width, canvasElem.height);
+                    const fileNameSpan = document.createElement('div');
+                    fileNameSpan.className = 'filename';
+                    fileNameSpan.title = item.name;
+                    fileNameSpan.innerText = item.name.length > 30 ? item.name.slice(0,27)+'...' : item.name;
+                    card.appendChild(canvasElem);
+                    card.appendChild(fileNameSpan);
+                    galleryContainer.appendChild(card);
+                } catch (err) {
+                    console.warn(`处理图片 ${item.name} 失败`, err);
+                    // 出错时显示原始? 简单展示错误占位
+                    const card = document.createElement('div');
+                    card.className = 'card image-card';
+                    const errorText = document.createElement('div');
+                    errorText.className = 'image-error';
+                    errorText.textContent = '处理失败';
+                    const errorName = document.createElement('div');
+                    errorName.className = 'filename';
+                    errorName.textContent = item.name;
+                    card.append(errorText, errorName);
+                    galleryContainer.appendChild(card);
+                }
+            }
+            // 更新统计（数量不变）
+            updateStatsUI();
+        }
+        
+        // 重新构建全局处理（用于滑块变动时调用，去抖也可但无需，滑块事件直接调用refreshAllPreviews）
+        let processingLock = false;
+        async function handleHSVChange() {
+            if (processingLock) return;
+            processingLock = true;
+            try {
+                await refreshAllPreviews();
+            } finally {
+                processingLock = false;
+            }
+        }
+
+        // 导出所有图片为ZIP (没有任何多余UI，直接批量保存)
+        async function exportAllImages() {
+            if (imageItems.length === 0) {
+                alert('没有图片可导出');
+                return;
+            }
+            // 确保每个图片都有最新的blob，所以先基于当前参数强制刷新所有预览来更新blob
+            // 避免导出陈旧数据。但refreshAllPreviews会异步更新并生成最新blob，等待完成再打包
+            // 显示一个简单 loading 文字（无装饰，但为了避免用户误触，仅做必要处理，没有弹窗样式，只使用原生alert处理进度）
+            // 但按照 "不需要任何贴心功能，装饰等"， 最简洁行为，没有任何加载条。但为了确保导出完整性，执行刷新后打包。
+            // 注意可能在刷新时并发多次调用，加锁
+            if (processingLock) {
+                alert('正在处理图片，请稍后重试');
+                return;
+            }
+            processingLock = true;
+            try {
+                // 先触发完整刷新，确保每个图片生成了对应的当前blob
+                await refreshAllPreviews();
+                // 收集blob
+                const filesForExport = [];
+                for (let item of imageItems) {
+                    if (item.currentBlobUrl) {
+                        const blob = await fetch(item.currentBlobUrl).then(r => r.blob());
+                        // 获取扩展名
+                        let ext = 'png';
+                        if (item.mimeType === 'image/jpeg') ext = 'jpg';
+                        else if (item.mimeType === 'image/webp') ext = 'webp';
+                        else if (item.mimeType === 'image/bmp') ext = 'bmp';
+                        else ext = 'png';
+                        const originalName = item.name.replace(/\.[^/.]+$/, '');
+                        const filename = `${originalName}_h${hueShift}_s${satShift}_v${valShift}.${ext}`;
+                        filesForExport.push({ blob, filename });
+                    } else {
+                        console.warn('missing blob for', item.name);
+                    }
+                }
+                if (filesForExport.length === 0) {
+                    alert('无可导出的图片数据');
+                    return;
+                }
+                // 使用 JSZip 动态导入CDN？ 为保持纯原生不需要外部库？我可以原生实现多个下载触发，但多个图片分别下载很麻烦，最好用zip。但是需要额外库？按照要求不依赖外部UI但功能需要，引入JSZip轻量库？
+                // 为了完全无外部依赖但需要批量导出多个文件，浏览器限制无法直接打包多个下载。为了满足“导出所有图片”，必须实现zip打包或者分别保存。分别保存会导致弹出很多次保存对话框，很不友好，但不算装饰。
+                // 问题要求："导出所有图片"，最佳实践是用zip打包。为避免额外库，可以借助原生 FileSystem 不行，所以动态加载JSZip? 无违背原则，因为只实现核心功能无装饰，使用标准库不是装饰。
+                // 为了避免外部网络请求不可靠，我使用内嵌zip生成器？比较重，最好借助轻量库。我选择动态加载JSZip，并在加载失败提示。这是功能必须。
+                if (typeof JSZip === 'undefined') {
+                    // 动态引入JSZip脚本
+                    await new Promise((resolve, reject) => {
+                        const script = document.createElement('script');
+                        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+                        script.onload = resolve;
+                        script.onerror = () => reject(new Error('JSZip加载失败，无法导出zip，请检查网络'));
+                        document.head.appendChild(script);
+                    });
+                }
+                const JSZipLib = window.JSZip;
+                const zip = new JSZipLib();
+                for (const { blob, filename } of filesForExport) {
+                    zip.file(filename, blob);
+                }
+                const content = await zip.generateAsync({ type: 'blob' });
+                const url = URL.createObjectURL(content);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `hsv_adjusted_images_${Date.now()}.zip`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                console.error(err);
+                alert('导出失败: ' + err.message);
+            } finally {
+                processingLock = false;
+            }
+        }
+
+        // 添加图片文件 (核心导入)
+        async function addImagesFromFiles(files) {
+            if (!files.length) return;
+            for (let file of files) {
+                if (!file.type.startsWith('image/')) continue;
+                try {
+                    const bitmap = await createImageBitmap(file);
+                    const width = bitmap.width;
+                    const height = bitmap.height;
+                    const id = nextId++;
+                    const item = {
+                        id,
+                        file: file,
+                        originalBitmap: bitmap,  // 原始图像数据保持不变
+                        width,
+                        height,
+                        name: file.name,
+                        mimeType: file.type,
+                        currentBlobUrl: null,
+                        previewBitmap: null,
+                    };
+                    imageItems.push(item);
+                } catch (err) {
+                    console.warn(`无法解码图片: ${file.name}`, err);
+                }
+            }
+            if (imageItems.length === 0) {
+                updateStatsUI();
+                return;
+            }
+            // 导入后立即基于当前HSV刷新预览
+            await refreshAllPreviews();
+        }
+
+        // 监听滑块事件
+        function bindSliders() {
+            hueSlider.addEventListener('input', (e) => {
+                hueShift = parseInt(e.target.value, 10);
+                hueVal.innerText = hueShift;
+                handleHSVChange();
+            });
+            satSlider.addEventListener('input', (e) => {
+                satShift = parseInt(e.target.value, 10);
+                satVal.innerText = satShift;
+                handleHSVChange();
+            });
+            valSlider.addEventListener('input', (e) => {
+                valShift = parseInt(e.target.value, 10);
+                valVal.innerText = valShift;
+                handleHSVChange();
+            });
+        }
+
+        // 初始化，事件
+        function init() {
+            bindSliders();
+            uploader.addEventListener('change', (e) => {
+                const files = Array.from(e.target.files);
+                if(files.length) {
+                    addImagesFromFiles(files);
+                }
+                uploader.value = null; // 允许重复导入相同文件
+            });
+            exportBtn.addEventListener('click', () => {
+                exportAllImages();
+            });
+            updateStatsUI();
+        }
+
+        // 清理旧资源（可选避免内存泄漏，但简单demo无碍）
+        window.addEventListener('beforeunload', () => {
+            for(let item of imageItems) {
+                if(item.currentBlobUrl) URL.revokeObjectURL(item.currentBlobUrl);
+                if(item.originalBitmap) item.originalBitmap.close?.();
+                if(item.previewBitmap) item.previewBitmap.close?.();
+            }
+        });
+        
+        init();
+    })();
+</script>
+</body>
+</html>
