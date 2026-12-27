@@ -1,0 +1,123 @@
+/* LaTeX tool */
+.editor {
+  display: block;
+  width: 100%;
+  min-height: 132px;
+  max-height: 400px;
+  margin: 0 0 16px;
+  padding: 18px 20px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  outline: none;
+  color: var(--text);
+  background: var(--surface);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 15px;
+  line-height: 1.65;
+  box-shadow: var(--shadow);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.editor::placeholder {
+  color: var(--faint);
+}
+
+.editor:focus {
+  border-color: var(--accent);
+  box-shadow: var(--shadow), 0 0 0 3px rgba(125, 168, 255, 0.13);
+}
+
+.preview-card {
+  overflow: hidden;
+}
+
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.control-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.control-inline input[type="range"] {
+  width: 150px;
+}
+
+.control-value {
+  min-width: 2.1em;
+  color: var(--text);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  text-align: right;
+}
+
+.preview-export {
+  margin-left: auto;
+}
+
+.preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  padding: 30px 24px;
+  overflow: auto;
+  background:
+    radial-gradient(520px 220px at 50% 0%, rgba(125, 168, 255, 0.055), transparent 75%),
+    var(--surface);
+}
+
+#rich {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  color: var(--tex-color, #ffffff);
+  font-size: 2em;
+}
+
+#rich mjx-container {
+  display: inline-block !important;
+  max-width: 100%;
+  margin: 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+@media (max-width: 600px) {
+  .preview-toolbar {
+    align-items: flex-start;
+    padding: 16px;
+  }
+
+  .control-inline {
+    width: 100%;
+  }
+
+  .control-inline input[type="range"] {
+    flex: 1;
+    width: auto;
+  }
+
+  .preview-export {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .preview-stage {
+    min-height: 190px;
+    padding: 22px 16px;
+  }
+}
