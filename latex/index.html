@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0c0f13">
+<title>LaTeX 渲染</title>
+
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script>
+  MathJax = { tex: { inlineMath: [['\\(', '\\)']] }, svg: { fontCache: 'local' } };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+<link rel="stylesheet" href="../css/common.css">
+<link rel="stylesheet" href="../css/latex.css">
+</head>
+<body>
+<main class="shell shell--narrow">
+  <header class="topbar">
+    <h1>LaTeX 渲染</h1>
+    <a class="home-link" href="../index.html">← 首页</a>
+  </header>
+
+  <textarea id="input" class="editor" placeholder="输入 LaTeX，例如：\sin(60^\circ)">\sin(60^\circ)</textarea>
+
+  <section class="card preview-card" aria-label="公式预览">
+    <div class="preview-toolbar">
+      <label class="control-inline" for="scale">
+        缩放倍率
+        <input type="range" id="scale" min="1" max="6" step="0.1" value="3">
+        <span class="control-value"><span id="scaleVal">3</span>x</span>
+      </label>
+      <label class="control-inline" for="color">
+        字体颜色
+        <input type="color" id="color" value="#ffffff">
+      </label>
+      <button class="btn btn--primary preview-export" type="button" onclick="exportImage()">导出图片</button>
+    </div>
+    <div class="preview-stage">
+      <div id="rich"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const input = document.getElementById('input');
+  const rich  = document.getElementById('rich');
+
+  function render() {
+    let v = input.value.replace(/\r?\n/g, '\\\\');
+    rich.innerHTML = '\\[\\begin{array}{l}' + v + '\\end{array}\\]';
+    MathJax.typesetPromise([rich]).catch(err => console.error(err));
+  }
+
+  input.addEventListener('input', render);
+
+  const scaleInput = document.getElementById('scale');
+  const scaleVal = document.getElementById('scaleVal');
+  scaleInput.addEventListener('input', () => {
+    scaleVal.textContent = scaleInput.value;
+  });
+
+  const colorPicker = document.getElementById('color');
+  colorPicker.addEventListener('input', () => {
+    rich.style.setProperty('--tex-color', colorPicker.value);
+  });
+
+  function exportImage() {
+    const k = parseFloat(document.getElementById('scale').value);
+
+    MathJax.typesetPromise([rich]).then(() => {
+      const svg = rich.querySelector('mjx-container svg');
+      if (!svg) { alert('没找到 SVG'); return; }
+
+      const rect = svg.getBoundingClientRect();
+
+      const clone = svg.cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      clone.setAttribute('width', rect.width);
+      clone.setAttribute('height', rect.height);
+      clone.style.color = colorPicker.value;
+
+      const data = new XMLSerializer().serializeToString(clone);
+      const blob = new Blob([data], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width  = Math.round(rect.width  * k);
+        c.height = Math.round(rect.height * k);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, c.width, c.height);   // 直接按目标像素画，不用 scale
+        URL.revokeObjectURL(url);
+
+        const a = document.createElement('a');
+        a.download = 'latex.png';
+        a.href = c.toDataURL('image/png');
+        a.click();
+      };
+      img.onerror = e => console.error('SVG 加载失败', e);
+      img.src = url;
+    });
+  }
+
+  render();
+</script>
+
+</body>
+</html>
