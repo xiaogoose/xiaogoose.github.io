@@ -48,7 +48,41 @@
           </svg>
         </span>
       </a>
+
+      <!-- 导出 1x1 透明 PNG -->
+      <div class="tool-card" style="cursor:default;">
+        <h2 class="tool-card__title">透明 PNG</h2>
+        <p class="tool-card__desc">一键导出 1x1 全透明 PNG 图片。</p>
+        <span class="tool-card__go" style="cursor:pointer;" id="transparentPngBtn">
+          导出
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6"/>
+          </svg>
+        </span>
+      </div>
+
     </nav>
   </main>
+
+  <script>
+    document.getElementById('transparentPngBtn').addEventListener('click', function () {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, 1, 1);
+      canvas.toBlob(function (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'transparent_1x1.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 'image/png');
+    });
+  </script>
+  
 </body>
 </html>
